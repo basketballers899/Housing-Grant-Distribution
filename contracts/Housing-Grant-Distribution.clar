@@ -7,6 +7,8 @@
 (define-constant ERR_INVALID_STATUS (err u105))
 (define-constant ERR_APPLICATION_CLOSED (err u106))
 (define-constant ERR_ALREADY_APPLIED (err u107))
+(define-constant ERR_INVALID_SCORE (err u108))
+(define-constant ERR_ALREADY_SCORED (err u109))
 
 (define-data-var contract-admin principal CONTRACT_OWNER)
 (define-data-var total-grants-distributed uint u0)
@@ -64,6 +66,28 @@
     }
 )
 
+(define-map application-scores
+    uint
+    {
+        financial-need: uint,
+        project-impact: uint,
+        feasibility: uint,
+        total-score: uint,
+        scored-at: uint,
+        scorer: principal,
+    }
+)
+
+(define-map scoring-weights
+    uint
+    {
+        financial-weight: uint,
+        impact-weight: uint,
+        feasibility-weight: uint,
+        max-score-per-category: uint,
+    }
+)
+
 (define-data-var next-program-id uint u1)
 (define-data-var next-application-id uint u1)
 
@@ -91,6 +115,14 @@
 
 (define-read-only (get-program-stats (program-id uint))
     (map-get? program-stats program-id)
+)
+
+(define-read-only (get-application-score (application-id uint))
+    (map-get? application-scores application-id)
+)
+
+(define-read-only (get-scoring-weights (program-id uint))
+    (map-get? scoring-weights program-id)
 )
 
 (define-read-only (get-contract-stats)
@@ -169,6 +201,13 @@
             approved-applications: u0,
             rejected-applications: u0,
             total-distributed: u0,
+        })
+
+        (map-set scoring-weights program-id {
+            financial-weight: u40,
+            impact-weight: u35,
+            feasibility-weight: u25,
+            max-score-per-category: u100,
         })
 
         (var-set next-program-id (+ program-id u1))
@@ -370,5 +409,102 @@
 
         (try! (stx-transfer? amount (as-contract tx-sender) recipient))
         (ok true)
+    )
+)
+
+(define-public (set-scoring-weights
+        (program-id uint)
+        (financial-weight uint)
+        (impact-weight uint)
+        (feasibility-weight uint)
+        (max-score uint)
+    )
+    (let ((program (unwrap! (map-get? grant-programs program-id) ERR_NOT_FOUND)))
+        (asserts! (is-admin tx-sender) ERR_UNAUTHORIZED)
+        (asserts!
+            (is-eq (+ financial-weight (+ impact-weight feasibility-weight)) u100)
+            ERR_INVALID_SCORE
+        )
+        (asserts! (> max-score u0) ERR_INVALID_SCORE)
+
+        (map-set scoring-weights program-id {
+            financial-weight: financial-weight,
+            impact-weight: impact-weight,
+            feasibility-weight: feasibility-weight,
+            max-score-per-category: max-score,
+        })
+        (ok true)
+    )
+)
+
+(define-public (score-application
+        (application-id uint)
+        (financial-need uint)
+        (project-impact uint)
+        (feasibility uint)
+    )
+    (let (
+            (application (unwrap! (map-get? grant-applications application-id) ERR_NOT_FOUND))
+            (weights (unwrap! (map-get? scoring-weights (get program-id application))
+                ERR_NOT_FOUND
+            ))
+            (existing-score (map-get? application-scores application-id))
+            (max-score (get max-score-per-category weights))
+        )
+        (asserts! (is-admin tx-sender) ERR_UNAUTHORIZED)
+        (asserts! (is-none existing-score) ERR_ALREADY_SCORED)
+        (asserts! (is-eq (get status application) "pending") ERR_INVALID_STATUS)
+        (asserts! (<= financial-need max-score) ERR_INVALID_SCORE)
+        (asserts! (<= project-impact max-score) ERR_INVALID_SCORE)
+        (asserts! (<= feasibility max-score) ERR_INVALID_SCORE)
+
+        (let (
+                (weighted-financial (* financial-need (get financial-weight weights)))
+                (weighted-impact (* project-impact (get impact-weight weights)))
+                (weighted-feasibility (* feasibility (get feasibility-weight weights)))
+                (total-score (/
+                    (+ weighted-financial
+                        (+ weighted-impact weighted-feasibility)
+                    )
+                    u100
+                ))
+            )
+            (map-set application-scores application-id {
+                financial-need: financial-need,
+                project-impact: project-impact,
+                feasibility: feasibility,
+                total-score: total-score,
+                scored-at: stacks-block-height,
+                scorer: tx-sender,
+            })
+            (ok total-score)
+        )
+    )
+)
+
+(define-read-only (get-ranked-applications
+        (program-id uint)
+        (limit uint)
+    )
+    (let ((applications-list (list)))
+        applications-list
+    )
+)
+
+(define-private (application-has-higher-score
+        (app1-id uint)
+        (app2-id uint)
+    )
+    (let (
+            (score1 (map-get? application-scores app1-id))
+            (score2 (map-get? application-scores app2-id))
+        )
+        (match score1
+            s1 (match score2
+                s2 (> (get total-score s1) (get total-score s2))
+                false
+            )
+            false
+        )
     )
 )
