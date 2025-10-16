@@ -1,0 +1,12 @@
+[project]
+name = "housing-grant-distribution"
+description = "A smart contract system for decentralized housing grant distribution"
+authors = []
+telemetry = false
+cache_dir = "./.clarinet/cache"
+requirements = []
+
+[contracts.housing-grants]
+path = "contracts/housing-grants.clar"
+clarity_version = 3
+epoch = "3.0"
